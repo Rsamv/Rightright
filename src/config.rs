@@ -5,6 +5,10 @@ fn default_hotkey() -> String {
     "ctrl+shift+t".to_string()
 }
 
+fn default_snip_hotkey() -> String {
+    "ctrl+shift+a".to_string()
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Config {
     /// Bing 语言代码，例如 zh-Hans / en / ja
@@ -12,6 +16,9 @@ pub struct Config {
     /// 全局翻译快捷键，例如 ctrl+shift+t
     #[serde(default = "default_hotkey")]
     pub hotkey: String,
+    /// 全局截图快捷键，例如 ctrl+shift+a
+    #[serde(default = "default_snip_hotkey")]
+    pub snip_hotkey: String,
 }
 
 impl Default for Config {
@@ -19,6 +26,7 @@ impl Default for Config {
         Config {
             target_lang: "zh-Hans".to_string(),
             hotkey: default_hotkey(),
+            snip_hotkey: default_snip_hotkey(),
         }
     }
 }
@@ -27,15 +35,32 @@ fn config_path() -> PathBuf {
     let base = std::env::var("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir());
+    base.join("RR").join("config.json")
+}
+
+/// 旧版 Rightright 配置路径，仅用于一次性迁移
+fn legacy_config_path() -> PathBuf {
+    let base = std::env::var("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir());
     base.join("Rightright").join("config.json")
 }
 
 pub fn load() -> Config {
     let path = config_path();
-    std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    if let Ok(s) = std::fs::read_to_string(&path) {
+        if let Ok(cfg) = serde_json::from_str::<Config>(&s) {
+            return cfg;
+        }
+    }
+    // 新路径不存在/损坏：尝试迁移旧 Rightright 配置（保留用户自定义快捷键/语言）
+    if let Ok(s) = std::fs::read_to_string(legacy_config_path()) {
+        if let Ok(cfg) = serde_json::from_str::<Config>(&s) {
+            save(&cfg);
+            return cfg;
+        }
+    }
+    Config::default()
 }
 
 pub fn save(cfg: &Config) {

@@ -3,3 +3,7 @@ pub mod translate;
 pub mod glass;
 pub mod prompt;
 pub mod hkcap;
+pub mod capture;
+pub mod ocr;
+pub mod ocrwin;
+pub mod snip;

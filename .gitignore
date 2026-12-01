@@ -1,4 +1,5 @@
 /target
+/rr.exe
 /rightright.exe
 __pycache__/
 assets/_v_*.png

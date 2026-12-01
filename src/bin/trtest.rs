@@ -1,6 +1,6 @@
 // 控制台诊断程序：trtest.exe "文本" [目标语言Bing代码]
 // 用于验证 Bing/Google 翻译接口是否可用，与 GUI 共用同一翻译逻辑。
-use rightright::translate;
+use rr::translate;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

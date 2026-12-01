@@ -1,11 +1,11 @@
 [package]
-name = "rightright"
-version = "0.1.0"
+name = "rr"
+version = "0.2.0"
 edition = "2021"
-description = "全局剪贴板划词翻译 + 链接跳转，托盘常驻，原生 Win32 界面"
+description = "RR：全局快捷键划词翻译 + 链接跳转 + 快捷键截图(OCR/标注/打码)，托盘常驻，原生 Win32 界面"
 
 [[bin]]
-name = "rightright"
+name = "rr"
 path = "src/main.rs"
 
 [dependencies]
@@ -16,7 +16,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"
 open = "5"
-winapi = { version = "0.3", features = ["winuser", "wingdi", "dwmapi", "libloaderapi", "windef", "minwindef", "basetsd", "uxtheme", "shellapi"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+winapi = { version = "0.3", features = ["winuser", "wingdi", "dwmapi", "libloaderapi", "windef", "minwindef", "basetsd", "uxtheme", "shellapi", "winbase", "commdlg", "winnt", "shellscalingapi", "winreg", "objbase", "synchapi", "errhandlingapi"] }
+windows = { version = "0.61", features = ["Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Globalization", "Foundation", "Foundation_Collections", "Win32_System_WinRT", "Win32_System_Com", "Win32_Foundation"] }
 
 [profile.release]
 opt-level = "z"

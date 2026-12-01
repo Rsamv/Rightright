@@ -3,7 +3,10 @@ use winapi::shared::minwindef::{DWORD, LPARAM, LRESULT, UINT, WPARAM};
 use winapi::shared::windef::{HBRUSH, HDC, HFONT, HICON, HWND, RECT};
 use winapi::um::dwmapi::DwmSetWindowAttribute;
 use winapi::um::libloaderapi::GetModuleHandleW;
-use winapi::um::shellapi::{Shell_NotifyIconW, NIF_ICON, NIM_MODIFY, NOTIFYICONDATAW};
+use winapi::um::shellapi::{
+    Shell_NotifyIconW, NIF_GUID, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD,
+    NIM_SETVERSION, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
+};
 use winapi::um::wingdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush, DeleteDC,
     DeleteObject, GetStockObject, RoundRect, SelectObject, SetBkMode, SetTextColor,
@@ -69,7 +72,7 @@ impl Fonts {
                     CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face.as_ptr(),
                 )
             };
-            Fonts { title: mk(-16, 700), body: mk(-14, 400), bold: mk(-14, 700), small: mk(-12, 400) }
+            Fonts { title: mk(-18, 700), body: mk(-16, 400), bold: mk(-16, 700), small: mk(-13, 400) }
         }
     }
 }
@@ -82,6 +85,20 @@ impl Drop for Fonts {
             DeleteObject(self.small as *mut _);
         }
     }
+}
+
+// 任意字号字体（调用方负责 DeleteObject）
+pub unsafe fn font(size: i32, scale: f32, weight: i32) -> HFONT {
+    font_face("Microsoft YaHei", size, scale, weight)
+}
+
+// 指定字体族的字体（调用方负责 DeleteObject）
+pub unsafe fn font_face(face: &str, size: i32, scale: f32, weight: i32) -> HFONT {
+    let face: Vec<u16> = face.encode_utf16().chain(std::iter::once(0)).collect();
+    CreateFontW(
+        px(size, scale), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face.as_ptr(),
+    )
 }
 
 pub fn round_panel(hdc: HDC, r: &RECT, rad: i32, fill: u32, border: Option<u32>) {
@@ -136,6 +153,7 @@ pub const fn rect(l: i32, t: i32, r: i32, b: i32) -> RECT {
 pub struct Layout {
     pub title: RECT,
     pub close: RECT,
+    pub btn_menu: RECT,
     pub pill: RECT,
     pub src_card: RECT,
     pub src_edit: RECT,
@@ -151,6 +169,7 @@ pub fn layout(w: i32, _h: i32, scale: f32) -> Layout {
     Layout {
         title: rect(p, s(12), w - p, s(40)),
         close: rect(w - s(40), s(12), w - s(16), s(36)),
+        btn_menu: rect(w - s(72), s(12), w - s(48), s(36)),
         pill: rect(s(86), s(46), s(250), s(74)),
         src_card: rect(p, s(86), w - p, s(178)),
         src_edit: rect(p + s(10), s(112), w - p - s(10), s(170)),
@@ -164,6 +183,7 @@ pub fn layout(w: i32, _h: i32, scale: f32) -> Layout {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hit {
     Close,
+    Menu,
     Pill,
     Translate,
     Copy,
@@ -172,6 +192,8 @@ pub enum Hit {
 pub fn hit_test(l: &Layout, x: i32, y: i32) -> Option<Hit> {
     if in_rect(&l.close, x, y) {
         Some(Hit::Close)
+    } else if in_rect(&l.btn_menu, x, y) {
+        Some(Hit::Menu)
     } else if in_rect(&l.pill, x, y) {
         Some(Hit::Pill)
     } else if in_rect(&l.btn_translate, x, y) {
@@ -234,7 +256,7 @@ pub unsafe fn double_buffer(hdc: HDC, w: i32, h: i32, draw: impl FnOnce(HDC)) {
     DeleteDC(mdc);
 }
 
-fn load_embed_icon(size: i32) -> HICON {
+pub fn load_embed_icon(size: i32) -> HICON {
     unsafe {
         LoadImageW(
             GetModuleHandleW(std::ptr::null()),
@@ -259,6 +281,25 @@ pub unsafe fn force_window_icons(hwnd: HWND) {
     }
 }
 
+// 托盘图标：自己管注册，不依赖 nwg（nwg 忽略 NIM_ADD 返回值，Explorer 重启后
+// 也不会重建图标，这正是"托盘里看不到 RR"的根因）。消息沿用 nwg 的 NWG_TRAY，
+// 这样点击事件仍由 nwg 的窗口过程分发给 OnMenuItemSelected / OnContextMenu。
+pub const NWG_TRAY_MSG: UINT = 0x0400 + 102;
+
+/// RR 托盘项固定 GUID（GUID 方式注册比 uID 更稳，不受 uID 冲突影响）
+const TRAY_GUID: winapi::shared::guiddef::GUID = winapi::shared::guiddef::GUID {
+    Data1: 0x7A3C91E4,
+    Data2: 0x5B2D,
+    Data3: 0x4F88,
+    Data4: [0x9C, 0x21, 0x6D, 0x4E, 0x83, 0x0A, 0x15, 0xB7],
+};
+
+fn tray_tip(dst: &mut [u16; 128], tip: &str) {
+    for (i, c) in tip.encode_utf16().take(127).enumerate() {
+        dst[i] = c;
+    }
+}
+
 // 托盘图标：nwg 用 uID=0 + 父窗口句柄注册，这里 NIM_MODIFY 覆盖为嵌入 ico
 pub unsafe fn force_tray_icon(hwnd: HWND) {
     let small = load_embed_icon(16);
@@ -271,7 +312,53 @@ pub unsafe fn force_tray_icon(hwnd: HWND) {
     data.uID = 0;
     data.uFlags = NIF_ICON;
     data.hIcon = small;
-    Shell_NotifyIconW(NIM_MODIFY, &mut data);
+    Shell_NotifyIconW(winapi::um::shellapi::NIM_MODIFY, &mut data);
+}
+
+/// 退出前移除托盘图标，避免留下幽灵图标
+pub unsafe fn tray_remove(hwnd: HWND) {
+    let mut data: NOTIFYICONDATAW = std::mem::zeroed();
+    data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+    data.hWnd = hwnd;
+    data.uID = 0;
+    Shell_NotifyIconW(winapi::um::shellapi::NIM_DELETE, &mut data);
+    let mut g: NOTIFYICONDATAW = std::mem::zeroed();
+    g.cbSize = data.cbSize;
+    g.hWnd = hwnd;
+    g.uID = 0;
+    g.uFlags = NIF_GUID;
+    g.guidItem = TRAY_GUID;
+    Shell_NotifyIconW(winapi::um::shellapi::NIM_DELETE, &mut g);
+}
+
+/// Explorer 重启后重建托盘图标（此时旧项已随 shell 消失，直接 ADD）
+/// 用固定 GUID 而非 uID，避免 uID=0 与其他程序冲突导致 NIM_ADD 被 shell 拒绝。
+pub unsafe fn tray_recreate(hwnd: HWND, tip: &str) -> bool {
+    let icon = load_embed_icon(16);
+    if icon.is_null() {
+        return false;
+    }
+    let mut data: NOTIFYICONDATAW = std::mem::zeroed();
+    data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+    data.hWnd = hwnd;
+    data.uID = 0;
+    data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP | NIF_GUID;
+    data.uCallbackMessage = NWG_TRAY_MSG;
+    data.hIcon = icon;
+    data.guidItem = TRAY_GUID;
+    tray_tip(&mut data.szTip, tip);
+    let ok = Shell_NotifyIconW(NIM_ADD, &mut data) != 0;
+    if ok {
+        let mut ver: NOTIFYICONDATAW = std::mem::zeroed();
+        ver.cbSize = data.cbSize;
+        ver.hWnd = hwnd;
+        ver.uID = 0;
+        ver.uFlags = NIF_GUID;
+        ver.guidItem = TRAY_GUID;
+        *ver.u.uVersion_mut() = NOTIFYICON_VERSION_4;
+        Shell_NotifyIconW(NIM_SETVERSION, &mut ver);
+    }
+    ok
 }
 
 // 供 main 使用的消息常量 re-export
