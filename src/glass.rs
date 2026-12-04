@@ -5,7 +5,7 @@ use winapi::um::dwmapi::DwmSetWindowAttribute;
 use winapi::um::libloaderapi::GetModuleHandleW;
 use winapi::um::shellapi::{
     Shell_NotifyIconW, NIF_GUID, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD,
-    NIM_SETVERSION, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
+    NIM_DELETE, NOTIFYICONDATAW,
 };
 use winapi::um::wingdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush, DeleteDC,
@@ -281,12 +281,12 @@ pub unsafe fn force_window_icons(hwnd: HWND) {
     }
 }
 
-// 托盘图标：自己管注册，不依赖 nwg（nwg 忽略 NIM_ADD 返回值，Explorer 重启后
-// 也不会重建图标，这正是"托盘里看不到 RR"的根因）。消息沿用 nwg 的 NWG_TRAY，
-// 这样点击事件仍由 nwg 的窗口过程分发给 OnMenuItemSelected / OnContextMenu。
+// 托盘图标：统一用 uID=1 自行注册与重建（避免与 nwg uID=0 及 NIF_GUID 冲突，
+// 同时保持默认版本 0 以便 nwg 的 NWG_TRAY 正常分发 WM_LBUTTONUP / WM_RBUTTONUP）。
 pub const NWG_TRAY_MSG: UINT = 0x0400 + 102;
+const TRAY_UID: UINT = 1;
 
-/// RR 托盘项固定 GUID（GUID 方式注册比 uID 更稳，不受 uID 冲突影响）
+/// 旧版遗留的固定 GUID（仅在清理时顺带删除）
 const TRAY_GUID: winapi::shared::guiddef::GUID = winapi::shared::guiddef::GUID {
     Data1: 0x7A3C91E4,
     Data2: 0x5B2D,
@@ -300,64 +300,68 @@ fn tray_tip(dst: &mut [u16; 128], tip: &str) {
     }
 }
 
-// 托盘图标：nwg 用 uID=0 + 父窗口句柄注册，这里 NIM_MODIFY 覆盖为嵌入 ico
-pub unsafe fn force_tray_icon(hwnd: HWND) {
-    let small = load_embed_icon(16);
-    if small.is_null() {
-        return;
+pub fn log_tray(msg: &str) {
+    let base = std::env::var("APPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir());
+    let dir = base.join("RR");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("tray.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        use std::io::Write;
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = writeln!(f, "[{ts}] {msg}");
     }
-    let mut data: NOTIFYICONDATAW = std::mem::zeroed();
-    data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
-    data.hWnd = hwnd;
-    data.uID = 0;
-    data.uFlags = NIF_ICON;
-    data.hIcon = small;
-    Shell_NotifyIconW(winapi::um::shellapi::NIM_MODIFY, &mut data);
 }
 
 /// 退出前移除托盘图标，避免留下幽灵图标
 pub unsafe fn tray_remove(hwnd: HWND) {
-    let mut data: NOTIFYICONDATAW = std::mem::zeroed();
-    data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
-    data.hWnd = hwnd;
-    data.uID = 0;
-    Shell_NotifyIconW(winapi::um::shellapi::NIM_DELETE, &mut data);
+    for uid in [0u32, TRAY_UID] {
+        let mut data: NOTIFYICONDATAW = std::mem::zeroed();
+        data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+        data.hWnd = hwnd;
+        data.uID = uid;
+        Shell_NotifyIconW(NIM_DELETE, &mut data);
+    }
     let mut g: NOTIFYICONDATAW = std::mem::zeroed();
-    g.cbSize = data.cbSize;
+    g.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
     g.hWnd = hwnd;
-    g.uID = 0;
     g.uFlags = NIF_GUID;
     g.guidItem = TRAY_GUID;
-    Shell_NotifyIconW(winapi::um::shellapi::NIM_DELETE, &mut g);
+    Shell_NotifyIconW(NIM_DELETE, &mut g);
 }
 
-/// Explorer 重启后重建托盘图标（此时旧项已随 shell 消失，直接 ADD）
-/// 用固定 GUID 而非 uID，避免 uID=0 与其他程序冲突导致 NIM_ADD 被 shell 拒绝。
+/// 注册或重建托盘图标（uID=1 + 嵌入 16px ico）；返回 Shell_NotifyIconW(NIM_ADD) 是否成功
 pub unsafe fn tray_recreate(hwnd: HWND, tip: &str) -> bool {
-    let icon = load_embed_icon(16);
+    let mut icon = load_embed_icon(16);
     if icon.is_null() {
+        icon = winapi::um::winuser::LoadIconW(std::ptr::null_mut(), 32512 as *const u16);
+    }
+    if icon.is_null() {
+        log_tray("tray_recreate: icon is null");
         return false;
     }
+
+    let mut del: NOTIFYICONDATAW = std::mem::zeroed();
+    del.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+    del.hWnd = hwnd;
+    del.uID = TRAY_UID;
+    Shell_NotifyIconW(NIM_DELETE, &mut del);
+
     let mut data: NOTIFYICONDATAW = std::mem::zeroed();
     data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
     data.hWnd = hwnd;
-    data.uID = 0;
-    data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP | NIF_GUID;
+    data.uID = TRAY_UID;
+    data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
     data.uCallbackMessage = NWG_TRAY_MSG;
     data.hIcon = icon;
-    data.guidItem = TRAY_GUID;
     tray_tip(&mut data.szTip, tip);
     let ok = Shell_NotifyIconW(NIM_ADD, &mut data) != 0;
-    if ok {
-        let mut ver: NOTIFYICONDATAW = std::mem::zeroed();
-        ver.cbSize = data.cbSize;
-        ver.hWnd = hwnd;
-        ver.uID = 0;
-        ver.uFlags = NIF_GUID;
-        ver.guidItem = TRAY_GUID;
-        *ver.u.uVersion_mut() = NOTIFYICON_VERSION_4;
-        Shell_NotifyIconW(NIM_SETVERSION, &mut ver);
-    }
+    let err = winapi::um::errhandlingapi::GetLastError();
+    log_tray(&format!("tray_recreate(uid={TRAY_UID}): ok={ok} last_err={err:#x} hwnd={:?}", hwnd));
     ok
 }
 

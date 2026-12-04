@@ -23,15 +23,14 @@ use winapi::um::winreg::{
 };
 use winapi::um::winuser::{
     BeginPaint, DrawIconEx, EndPaint, FillRect, GetClientRect, GetDpiForSystem, GetWindowLongW,
-    GetWindowTextLengthW, GetWindowTextW, InvalidateRect, LoadCursorW, MoveWindow,
+    GetWindowTextLengthW, GetWindowTextW, InvalidateRect, KillTimer, LoadCursorW, MoveWindow,
     RegisterHotKey, ReleaseCapture, ScreenToClient, SendMessageW, SetCapture, SetCursor,
-    SetForegroundWindow, SetProcessDPIAware, SetWindowLongW, SetWindowPos, SetWindowRgn, ShowWindow,
-    TrackMouseEvent, UnregisterHotKey, GWL_EXSTYLE, GWL_STYLE, IDC_HAND, MOD_ALT, MOD_CONTROL,
-    MOD_SHIFT, MOD_WIN, PAINTSTRUCT, SWP_FRAMECHANGED, SWP_NOZORDER, SW_HIDE,
-    SW_RESTORE, SW_SHOW,
-    TRACKMOUSEEVENT, TME_LEAVE, VK_ESCAPE, VK_F1, VK_RETURN, VK_SPACE, VK_TAB, WM_HOTKEY,
-    WM_SETFONT, WM_SETTEXT, WS_BORDER, WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE,
-    WS_MINIMIZEBOX, WS_POPUP,
+    SetForegroundWindow, SetProcessDPIAware, SetTimer, SetWindowLongW, SetWindowPos, SetWindowRgn,
+    ShowWindow, TrackMouseEvent, UnregisterHotKey, GWL_EXSTYLE, GWL_STYLE, IDC_HAND, MOD_ALT,
+    MOD_CONTROL, MOD_SHIFT, MOD_WIN, PAINTSTRUCT, SWP_FRAMECHANGED, SWP_NOZORDER, SW_HIDE,
+    SW_RESTORE, SW_SHOW, TRACKMOUSEEVENT, TME_LEAVE, VK_ESCAPE, VK_F1, VK_RETURN, VK_SPACE,
+    VK_TAB, WM_HOTKEY, WM_SETFONT, WM_SETTEXT, WM_TIMER, WS_BORDER, WS_CLIPCHILDREN,
+    WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_MINIMIZEBOX, WS_POPUP,
 };
 
 const DI_NORMAL: u32 = 0x0003;
@@ -194,6 +193,7 @@ fn paint(hdc: HDC, st: &State, l: &Layout, f: &glass::Fonts, hicon: HICON, scale
 const AUTOSTART_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const AUTOSTART_NAME: &str = "RR";
 const WM_APP_SHOW: UINT = 0x0400 + 200;
+const TIMER_TRAY_RETRY: usize = 9001;
 
 fn open_run_key(write: bool) -> Option<HKEY> {
     unsafe {
@@ -275,7 +275,6 @@ fn main() {
 
     let mut window = nwg::Window::default();
     let mut icon = nwg::Icon::default();
-    let mut tray = nwg::TrayNotification::default();
     let mut tray_menu = nwg::Menu::default();
     let mut mi_show = nwg::MenuItem::default();
     let mut mi_exit = nwg::MenuItem::default();
@@ -341,12 +340,12 @@ fn main() {
         }
     }
 
-    // 托盘：nwg 的 uID 注册 + GUID 重试，两条路径都试一遍；
-    // 若 shell 拒绝注册（Win11 26H2 会拒绝未签名程序的托盘请求），
-    // 关闭按钮退化为最小化到任务栏，并可用窗口内「⋯」菜单。
-    nwg::TrayNotification::builder().parent(&window).icon(Some(&icon)).tip(Some("RR · 快捷键翻译 / 截图")).build(&mut tray).unwrap();
-    unsafe { glass::force_tray_icon(hwnd) };
-    let _ = unsafe { glass::tray_recreate(hwnd, "RR · 快捷键翻译 / 截图") };
+    // 托盘：统一用 uID=1 自行注册与 TaskbarCreated 重建；
+    // 若开机启动时 Explorer 尚未就绪导致失败，启动短定时器重试。
+    let tray_ok = unsafe { glass::tray_recreate(hwnd, "RR · 快捷键翻译 / 截图") };
+    if !tray_ok {
+        unsafe { SetTimer(hwnd, TIMER_TRAY_RETRY, 2000, None) };
+    }
     nwg::Menu::builder().parent(&window).popup(true).build(&mut tray_menu).unwrap();
     nwg::MenuItem::builder().parent(&tray_menu).text("显示窗口").build(&mut mi_show).unwrap();
     nwg::MenuSeparator::builder().parent(&tray_menu).build(&mut sep1).unwrap();
@@ -524,6 +523,7 @@ fn main() {
                         SetForegroundWindow(hwnd);
                     }
                 } else if handle == h_exit {
+                    unsafe { glass::tray_remove(hwnd) };
                     nwg::stop_thread_dispatch();
                 } else if handle == h_hk_custom {
                     hk_capture.show();
@@ -557,6 +557,7 @@ fn main() {
             }
             nwg::Event::OnContextMenu => {
                 let (x, y) = nwg::GlobalCursor::position();
+                unsafe { SetForegroundWindow(hwnd) };
                 if let Some(m) = handler_menu.borrow().as_ref() {
                     m.popup(x, y);
                 }
@@ -580,6 +581,7 @@ fn main() {
         unsafe { winapi::um::winuser::RegisterWindowMessageW(name.as_ptr()) }
     };
     let hwnd_tray = hwnd;
+    let tray_retries = Cell::new(0u8);
     let hook_menu = tray_menu_rc.clone();
     let hook = Box::new(move |h: HWND, msg: UINT, w: WPARAM, l: LPARAM| -> LRESULT {
         let st = &hook_state;
@@ -711,6 +713,14 @@ fn main() {
                 0
             }
             _ => {
+                if msg == WM_TIMER && w == TIMER_TRAY_RETRY {
+                    let n = tray_retries.get().saturating_add(1);
+                    tray_retries.set(n);
+                    if unsafe { glass::tray_recreate(hwnd_tray, "RR · 快捷键翻译 / 截图") } || n >= 15 {
+                        unsafe { KillTimer(hwnd_tray, TIMER_TRAY_RETRY) };
+                    }
+                    return 0;
+                }
                 // Explorer 重启后会广播 TaskbarCreated，此时必须重新注册托盘图标
                 if msg == taskbar_created {
                     unsafe { glass::tray_recreate(hwnd_tray, "RR · 快捷键翻译 / 截图") };
