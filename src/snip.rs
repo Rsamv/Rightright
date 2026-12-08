@@ -863,7 +863,13 @@ fn install_snip_hook(
             WM_APP_OCR => {
                 let r = hsh.lock().unwrap().take();
                 match r {
-                    Some(Ok(t)) => how.show(&t),
+                    Some(Ok(t)) => {
+                        {
+                            let mut s = hs.borrow_mut();
+                            unsafe { hide_overlay(&mut s, h, edit_hwnd); }
+                        }
+                        how.show(&t);
+                    }
                     Some(Err(e)) => how.show(&format!("识别失败：{e}")),
                     None => {}
                 }

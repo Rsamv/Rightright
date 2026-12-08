@@ -47,7 +47,7 @@ fn play(w: i32, h: i32, scale: f32) -> (RECT, RECT, RECT, RECT, RECT, RECT) {
     let s = |v: i32| glass::px(v, scale);
     let p = s(20);
     let gap = s(10);
-    let bw_main = s(104);
+    let bw_main = s(116);
     let bw_sub = s(84);
     let bh = s(36);
     let card = glass::rect(p, s(48), w - p, h - s(76));
@@ -158,7 +158,9 @@ impl OcrWin {
                 glass::WM_NCHITTEST => {
                     let mut pt = winapi::shared::windef::POINT { x: cx, y: cy };
                     unsafe { ScreenToClient(h, &mut pt) };
-                    if glass::in_rect(&title, pt.x, pt.y) && !glass::in_rect(&close, pt.x, pt.y) {
+                    if ohit(cr.right, cr.bottom, scale, pt.x, pt.y).is_none()
+                        && !glass::in_rect(&card, pt.x, pt.y)
+                    {
                         glass::HTCAPTION as LRESULT
                     } else {
                         glass::HTCLIENT as LRESULT
@@ -210,6 +212,7 @@ impl OcrWin {
                                 if !t.is_empty() {
                                     nwg::Clipboard::set_data_text(h_window, &t);
                                 }
+                                unsafe { ShowWindow(h, SW_HIDE); }
                             }
                             Some(OHit::Close) | Some(OHit::CloseBtn) => { unsafe { ShowWindow(h, SW_HIDE); } }
                             None => {}
@@ -239,7 +242,7 @@ impl OcrWin {
                                 glass::ACCENT
                             };
                             glass::round_panel(mdc, &copy, s(10), cfill, None);
-                            glass::draw_text(mdc, "复制", &copy, glass::ACCENT_TEXT, fonts.bold, true);
+                            glass::draw_text(mdc, "复制并关闭", &copy, glass::ACCENT_TEXT, fonts.bold, true);
                             // 次操作：关闭（白底发丝描边，悬停/按下有反馈）
                             let xfill = if st.borrow().press == Some(OHit::CloseBtn) {
                                 glass::rgb(238, 236, 231)

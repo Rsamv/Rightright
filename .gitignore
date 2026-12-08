@@ -1,6 +1,7 @@
 /target
 /rr.exe
 /rightright.exe
+/models
 __pycache__/
 assets/_v_*.png
 assets/_verify*.py

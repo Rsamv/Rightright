@@ -1,9 +1,23 @@
-// 控制台诊断：ocrtest.exe —— 抓取虚拟屏幕并对中心区域做离线 OCR，验证截屏与 WinRT 链接。
+// 控制台诊断：ocrtest.exe —— 抓取虚拟屏幕中心区域（或指定图片文件）做离线 OCR，验证识别效果。
 use rr::{capture, ocr};
+use std::time::Instant;
 use winapi::shared::windef::RECT;
 
 fn main() {
     unsafe { winapi::um::winuser::SetProcessDPIAware() };
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() > 1 {
+        for path in &args[1..] {
+            let img = image::open(path).expect("读取图片失败").to_rgba8();
+            let t = Instant::now();
+            println!("=== {} ({}x{}) ===", path, img.width(), img.height());
+            match ocr::recognize(&img) {
+                Ok(txt) => println!("[{:?}]\n{txt}", t.elapsed()),
+                Err(e) => println!("失败: {e}"),
+            }
+        }
+        return;
+    }
     let (img, vr) = match capture::capture_virtual_screen() {
         Some(x) => x,
         None => {
