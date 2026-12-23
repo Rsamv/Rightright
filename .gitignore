@@ -7,3 +7,6 @@ assets/_v_*.png
 assets/_verify*.py
 assets/icon_preview.png
 _repo_payload.json
+/reading-memory/memory.json
+/reading-memory/划词记忆库.md
+/reading-memory/*.tmp*

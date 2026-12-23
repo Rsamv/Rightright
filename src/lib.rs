@@ -1,4 +1,5 @@
 pub mod config;
+pub mod memory;
 pub mod translate;
 pub mod glass;
 pub mod prompt;

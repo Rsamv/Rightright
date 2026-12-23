@@ -1,5 +1,7 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::path::PathBuf;
+
+pub const DEFAULT_READING_MEMORY_DIR: &str = r"D:\pyhtonproject\Rightright\reading-memory";
 
 fn default_hotkey() -> String {
     "ctrl+shift+t".to_string()
@@ -7,6 +9,25 @@ fn default_hotkey() -> String {
 
 fn default_snip_hotkey() -> String {
     "ctrl+shift+a".to_string()
+}
+
+fn default_reading_memory_enabled() -> bool {
+    true
+}
+
+fn default_reading_memory_dir() -> String {
+    DEFAULT_READING_MEMORY_DIR.to_string()
+}
+
+fn deserialize_reading_memory_dir<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let opt = Option::<String>::deserialize(deserializer)?;
+    Ok(opt
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(default_reading_memory_dir))
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -19,6 +40,15 @@ pub struct Config {
     /// 全局截图快捷键，例如 ctrl+shift+a
     #[serde(default = "default_snip_hotkey")]
     pub snip_hotkey: String,
+    /// 是否启用与 Jadense 共享的划词记忆库
+    #[serde(default = "default_reading_memory_enabled")]
+    pub reading_memory_enabled: bool,
+    /// 共享划词记忆库目录，默认 D:\pyhtonproject\Rightright\reading-memory
+    #[serde(
+        default = "default_reading_memory_dir",
+        deserialize_with = "deserialize_reading_memory_dir"
+    )]
+    pub reading_memory_dir: String,
 }
 
 impl Default for Config {
@@ -27,6 +57,20 @@ impl Default for Config {
             target_lang: "zh-Hans".to_string(),
             hotkey: default_hotkey(),
             snip_hotkey: default_snip_hotkey(),
+            reading_memory_enabled: default_reading_memory_enabled(),
+            reading_memory_dir: default_reading_memory_dir(),
+        }
+    }
+}
+
+impl Config {
+    /// 返回有效的共享划词记忆库目录路径
+    pub fn effective_reading_memory_dir(&self) -> PathBuf {
+        let trimmed = self.reading_memory_dir.trim();
+        if trimmed.is_empty() {
+            PathBuf::from(DEFAULT_READING_MEMORY_DIR)
+        } else {
+            PathBuf::from(trimmed)
         }
     }
 }

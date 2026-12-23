@@ -117,19 +117,29 @@ pub fn round_panel(hdc: HDC, r: &RECT, rad: i32, fill: u32, border: Option<u32>)
 }
 
 pub fn draw_text(hdc: HDC, s: &str, r: &RECT, color: u32, font: HFONT, center: bool) {
+    let align = if center {
+        winapi::um::winuser::DT_CENTER
+    } else {
+        winapi::um::winuser::DT_LEFT
+    };
+    draw_text_align(hdc, s, r, color, font, align);
+}
+
+pub fn draw_text_right(hdc: HDC, s: &str, r: &RECT, color: u32, font: HFONT) {
+    draw_text_align(hdc, s, r, color, font, winapi::um::winuser::DT_RIGHT);
+}
+
+fn draw_text_align(hdc: HDC, s: &str, r: &RECT, color: u32, font: HFONT, align: u32) {
     unsafe {
         let of = SelectObject(hdc, font as *mut _);
         SetBkMode(hdc, TRANSPARENT as i32);
         SetTextColor(hdc, color);
         let wide: Vec<u16> = s.encode_utf16().chain(std::iter::once(0)).collect();
         let mut rr = *r;
-        let flags = if center {
-            winapi::um::winuser::DT_CENTER | winapi::um::winuser::DT_SINGLELINE
-                | winapi::um::winuser::DT_VCENTER | winapi::um::winuser::DT_END_ELLIPSIS
-        } else {
-            winapi::um::winuser::DT_LEFT | winapi::um::winuser::DT_SINGLELINE
-                | winapi::um::winuser::DT_VCENTER | winapi::um::winuser::DT_END_ELLIPSIS
-        };
+        let flags = align
+            | winapi::um::winuser::DT_SINGLELINE
+            | winapi::um::winuser::DT_VCENTER
+            | winapi::um::winuser::DT_END_ELLIPSIS;
         winapi::um::winuser::DrawTextW(hdc, wide.as_ptr(), -1, &mut rr, flags);
         SelectObject(hdc, of);
     }
@@ -155,28 +165,42 @@ pub struct Layout {
     pub close: RECT,
     pub btn_menu: RECT,
     pub pill: RECT,
+    pub btn_memory: RECT,
     pub src_card: RECT,
     pub src_edit: RECT,
     pub out_card: RECT,
     pub out_edit: RECT,
+    pub btn_remove: RECT,
     pub btn_translate: RECT,
     pub btn_copy: RECT,
 }
 
-pub fn layout(w: i32, _h: i32, scale: f32) -> Layout {
+pub fn layout(w: i32, h: i32, scale: f32) -> Layout {
     let p = px(16, scale);
     let s = |v: i32| px(v, scale);
+    let gap = s(8);
+    let bh = s(34);
+    let btn_top = (h - p - bh).max(s(324));
+    let btn_bot = btn_top + bh;
+    let out_bot = btn_top - s(10);
+    let bw_rem = s(102);
+    let rem_avail = (w - p * 2 - bw_rem - gap * 2).max(s(120));
+    let bw_tr = rem_avail / 2;
+    let x_tr = p + bw_rem + gap;
+    let x_cp = x_tr + bw_tr + gap;
     Layout {
         title: rect(p, s(12), w - p, s(40)),
         close: rect(w - s(40), s(12), w - s(16), s(36)),
         btn_menu: rect(w - s(72), s(12), w - s(48), s(36)),
-        pill: rect(s(86), s(46), s(250), s(74)),
-        src_card: rect(p, s(86), w - p, s(178)),
-        src_edit: rect(p + s(10), s(112), w - p - s(10), s(170)),
-        out_card: rect(p, s(186), w - p, s(300)),
-        out_edit: rect(p + s(10), s(212), w - p - s(10), s(292)),
-        btn_translate: rect(p, s(312), w / 2 - s(4), s(344)),
-        btn_copy: rect(w / 2 + s(4), s(312), w - p, s(344)),
+        pill: rect(s(86), s(46), s(242), s(74)),
+        btn_memory: rect(w - p - s(108), s(46), w - p, s(74)),
+        src_card: rect(p, s(84), w - p, s(172)),
+        src_edit: rect(p + s(10), s(108), w - p - s(10), s(164)),
+        out_card: rect(p, s(180), w - p, out_bot),
+        out_edit: rect(p + s(10), s(206), w - p - s(10), out_bot - s(8)),
+        btn_remove: rect(p, btn_top, p + bw_rem, btn_bot),
+        btn_translate: rect(x_tr, btn_top, x_tr + bw_tr, btn_bot),
+        btn_copy: rect(x_cp, btn_top, w - p, btn_bot),
     }
 }
 
@@ -185,6 +209,8 @@ pub enum Hit {
     Close,
     Menu,
     Pill,
+    OpenMemory,
+    RemoveMemory,
     Translate,
     Copy,
 }
@@ -196,6 +222,10 @@ pub fn hit_test(l: &Layout, x: i32, y: i32) -> Option<Hit> {
         Some(Hit::Menu)
     } else if in_rect(&l.pill, x, y) {
         Some(Hit::Pill)
+    } else if in_rect(&l.btn_memory, x, y) {
+        Some(Hit::OpenMemory)
+    } else if in_rect(&l.btn_remove, x, y) {
+        Some(Hit::RemoveMemory)
     } else if in_rect(&l.btn_translate, x, y) {
         Some(Hit::Translate)
     } else if in_rect(&l.btn_copy, x, y) {
@@ -367,8 +397,9 @@ pub unsafe fn tray_recreate(hwnd: HWND, tip: &str) -> bool {
 
 // 供 main 使用的消息常量 re-export
 pub use winapi::um::winuser::{
-    WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSELEAVE,
-    WM_MOUSEMOVE, WM_NCHITTEST, WM_PAINT, WM_SIZE, WM_SETCURSOR, HTCAPTION, HTCLIENT,
+    WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSELEAVE, WM_MOUSEMOVE, WM_NCHITTEST, WM_PAINT, WM_SIZE, WM_SETCURSOR, HTCAPTION,
+    HTCLIENT,
 };
 pub type Msg = UINT;
 pub type Wp = WPARAM;
