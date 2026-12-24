@@ -30,6 +30,7 @@ struct KState {
     press: Option<KHit>,
 }
 
+#[allow(dead_code)]
 pub struct HkCap {
     window: nwg::Window,
     hwnd: HWND,
@@ -124,14 +125,16 @@ impl HkCap {
         glass::apply_round_corners(hwnd);
 
         let state = Rc::new(RefCell::new(KState { mods: 0, vk: 0, has: false, hover: None, press: None }));
-        let fonts = glass::Fonts::new(scale);
+        let fonts = Rc::new(glass::Fonts::new(scale));
         let bg = glass::bg_brush();
         let orig = Rc::new(Cell::new(0isize));
         let hook_orig = orig.clone();
         let hs = state.clone();
         let save_cb = on_save.clone();
 
+        let hook_fonts = fonts.clone();
         let hook = Box::new(move |h: HWND, msg: UINT, w: WPARAM, l: LPARAM| -> LRESULT {
+            let fonts = &hook_fonts;
             let st = &hs;
             let mut cr: RECT = unsafe { std::mem::zeroed() };
             unsafe { GetClientRect(h, &mut cr) };
@@ -241,7 +244,13 @@ impl HkCap {
                             if st.borrow().hover == Some(KHit::Close) {
                                 glass::round_panel(mdc, &close, s(8), glass::HOVER, None);
                             }
-                            glass::draw_text(mdc, "×", &close, glass::DIM, fonts.body, true);
+                            glass::draw_close_x(
+                                mdc,
+                                (close.left + close.right) / 2,
+                                (close.top + close.bottom) / 2,
+                                s(5),
+                                glass::DIM,
+                            );
                             glass::round_panel(mdc, &card, s(8), glass::CARD, Some(glass::CARD_BORDER));
                             let inner = glass::rect(card.left + s(12), card.top, card.right - s(12), card.bottom);
                             let (txt, color) = {
@@ -257,7 +266,7 @@ impl HkCap {
                             glass::round_panel(mdc, &cancel, s(8), cfill, Some(glass::BTN2_BORDER));
                             glass::draw_text(mdc, "取消", &cancel, glass::BTN2_TEXT, fonts.body, true);
                             let has = st.borrow().has;
-                            let sfill = if !has { glass::HOVER } else if st.borrow().press == Some(KHit::Save) { glass::rgb(29, 78, 214) } else { glass::ACCENT };
+                            let sfill = if !has { glass::HOVER } else if st.borrow().press == Some(KHit::Save) { glass::ACCENT_HOVER } else { glass::ACCENT };
                             glass::round_panel(mdc, &save, s(8), sfill, None);
                             glass::draw_text(mdc, "保存", &save, glass::ACCENT_TEXT, fonts.bold, true);
                         });
@@ -292,10 +301,17 @@ impl HkCap {
         let x = (cx + 12).min(sw - w - 8).max(8);
         let y = (cy + 12).min(sh - h - 8).max(8);
         unsafe {
-            winapi::um::winuser::MoveWindow(self.hwnd, x, y, w, h, TRUE);
+            winapi::um::winuser::SetWindowPos(
+                self.hwnd,
+                winapi::um::winuser::HWND_TOPMOST,
+                x,
+                y,
+                w,
+                h,
+                winapi::um::winuser::SWP_SHOWWINDOW,
+            );
             InvalidateRect(self.hwnd, std::ptr::null(), TRUE);
+            SetForegroundWindow(self.hwnd);
         }
-        self.window.set_visible(true);
-        unsafe { SetForegroundWindow(self.hwnd) };
     }
 }

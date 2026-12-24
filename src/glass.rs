@@ -27,19 +27,30 @@ pub fn px(v: i32, scale: f32) -> i32 {
     (v as f32 * scale).round() as i32
 }
 
-// 浅色 Fluent 配色（baoyu-design：toned 中性色 + 发丝描边 + 单一柔和阴影）
-pub const BG: u32 = rgb(250, 249, 247);
-pub const CARD: u32 = rgb(255, 255, 255);
-pub const CARD_BORDER: u32 = rgb(231, 229, 224);
-pub const CARD_SHADOW: u32 = rgb(236, 234, 229);
-pub const TEXT: u32 = rgb(28, 27, 26);
-pub const DIM: u32 = rgb(110, 106, 99);
-pub const ACCENT: u32 = rgb(37, 99, 235);
+// Claude Design 暖米白卡片风配色（#F6F3EC 底色 + #FFFFFF 卡片 + #C96442 陶土橙主色）
+pub const BG: u32 = rgb(246, 243, 236);           // #F6F3EC
+pub const SIDEBAR: u32 = rgb(239, 236, 228);      // #EFECE4
+pub const CARD: u32 = rgb(255, 255, 255);         // #FFFFFF
+pub const CARD_ALT: u32 = rgb(249, 247, 243);     // #F9F7F3
+pub const CARD_BORDER: u32 = rgb(227, 221, 208);  // #E3DDD0
+pub const CARD_SHADOW: u32 = rgb(232, 226, 214);  // soft warm shadow
+pub const TEXT: u32 = rgb(28, 25, 23);            // #1C1917
+pub const DIM: u32 = rgb(120, 113, 108);          // #78716C
+pub const ACCENT: u32 = rgb(201, 100, 66);        // #C96442
+pub const ACCENT_HOVER: u32 = rgb(177, 82, 51);   // #B15233
+pub const ACCENT_SOFT: u32 = rgb(249, 236, 231);  // #F9ECE7
 pub const ACCENT_TEXT: u32 = rgb(255, 255, 255);
 pub const BTN2: u32 = rgb(255, 255, 255);
-pub const BTN2_BORDER: u32 = rgb(214, 211, 205);
-pub const BTN2_TEXT: u32 = rgb(63, 60, 55);
-pub const HOVER: u32 = rgb(243, 241, 236);
+pub const BTN2_BORDER: u32 = rgb(207, 198, 180);  // #CFC6B4
+pub const BTN2_TEXT: u32 = rgb(28, 25, 23);       // #1C1917
+pub const HOVER: u32 = rgb(239, 236, 228);        // #EFECE4
+pub const OK: u32 = rgb(21, 128, 61);             // #15803D
+pub const WARN: u32 = rgb(180, 83, 9);            // #B45309
+pub const DANGER: u32 = rgb(185, 28, 28);         // #B91C1C
+pub const DANGER_HOVER: u32 = rgb(153, 27, 27);   // #991B1B
+pub const DANGER_SOFT: u32 = rgb(254, 242, 242);  // #FEF2F2
+pub const TERM_BG: u32 = rgb(31, 30, 28);         // #1F1E1C
+pub const TERM_INK: u32 = rgb(234, 230, 223);     // #EAE6DF
 
 const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
 const DWMWCP_ROUND: u32 = 2;
@@ -65,14 +76,14 @@ pub struct Fonts {
 impl Fonts {
     pub fn new(scale: f32) -> Fonts {
         unsafe {
-            let face: Vec<u16> = "Microsoft YaHei\0".encode_utf16().collect();
+            let face: Vec<u16> = "Microsoft YaHei UI\0".encode_utf16().collect();
             let mk = |h: i32, w: i32| {
                 CreateFontW(
                     px(h, scale), 0, 0, 0, w, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                     CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face.as_ptr(),
                 )
             };
-            Fonts { title: mk(-18, 700), body: mk(-16, 400), bold: mk(-16, 700), small: mk(-13, 400) }
+            Fonts { title: mk(-18, 700), body: mk(-15, 400), bold: mk(-15, 600), small: mk(-13, 400) }
         }
     }
 }
@@ -89,7 +100,7 @@ impl Drop for Fonts {
 
 // 任意字号字体（调用方负责 DeleteObject）
 pub unsafe fn font(size: i32, scale: f32, weight: i32) -> HFONT {
-    font_face("Microsoft YaHei", size, scale, weight)
+    font_face("Microsoft YaHei UI", size, scale, weight)
 }
 
 // 指定字体族的字体（调用方负责 DeleteObject）
@@ -157,6 +168,119 @@ pub fn card_shadow(hdc: HDC, r: &RECT, rad: i32) {
 
 pub const fn rect(l: i32, t: i32, r: i32, b: i32) -> RECT {
     RECT { left: l, top: t, right: r, bottom: b }
+}
+
+/// 裁掉 Win32 Edit 控件自带客户区边线，露出卡片白底
+pub fn trim_edit_border(h: HWND, w: i32, hgt: i32) {
+    unsafe {
+        let rgn = winapi::um::wingdi::CreateRectRgn(2, 2, (w - 2).max(2), (hgt - 2).max(2));
+        winapi::um::winuser::SetWindowRgn(h, rgn, 1);
+    }
+}
+
+/// 矢量绘制圆点（替代易缺字的 Unicode 圆点）
+pub fn draw_dot(hdc: HDC, cx: i32, cy: i32, radius: i32, color: u32) {
+    unsafe {
+        let br = CreateSolidBrush(color);
+        let pen = winapi::um::wingdi::CreatePen(winapi::um::wingdi::PS_SOLID as i32, 1, color);
+        let ob = SelectObject(hdc, br as *mut _);
+        let op = SelectObject(hdc, pen as *mut _);
+        winapi::um::wingdi::Ellipse(hdc, cx - radius, cy - radius, cx + radius, cy + radius);
+        SelectObject(hdc, ob);
+        SelectObject(hdc, op);
+        DeleteObject(br as *mut _);
+        DeleteObject(pen as *mut _);
+    }
+}
+
+/// 矢量绘制实心方块（用于“停止”图标）
+pub fn draw_square(hdc: HDC, cx: i32, cy: i32, half: i32, color: u32) {
+    unsafe {
+        let br = CreateSolidBrush(color);
+        let r = rect(cx - half, cy - half, cx + half, cy + half);
+        winapi::um::winuser::FillRect(hdc, &r, br);
+        DeleteObject(br as *mut _);
+    }
+}
+
+/// 矢量绘制暂停双竖条
+pub fn draw_pause_bars(hdc: HDC, cx: i32, cy: i32, half_h: i32, color: u32) {
+    unsafe {
+        let br = CreateSolidBrush(color);
+        let r1 = rect(cx - 4, cy - half_h, cx - 1, cy + half_h);
+        let r2 = rect(cx + 1, cy - half_h, cx + 4, cy + half_h);
+        winapi::um::winuser::FillRect(hdc, &r1, br);
+        winapi::um::winuser::FillRect(hdc, &r2, br);
+        DeleteObject(br as *mut _);
+    }
+}
+
+/// 矢量绘制对勾（替代 GDI Microsoft YaHei 易渲染成竖线的 ✓）
+pub fn draw_check(hdc: HDC, cx: i32, cy: i32, size: i32, color: u32, thickness: i32) {
+    unsafe {
+        let pen = winapi::um::wingdi::CreatePen(winapi::um::wingdi::PS_SOLID as i32, thickness.max(1), color);
+        let op = SelectObject(hdc, pen as *mut _);
+        winapi::um::wingdi::MoveToEx(hdc, cx - size, cy, std::ptr::null_mut());
+        winapi::um::wingdi::LineTo(hdc, cx - size / 4, cy + size * 3 / 4);
+        winapi::um::wingdi::LineTo(hdc, cx + size, cy - size * 3 / 4);
+        SelectObject(hdc, op);
+        DeleteObject(pen as *mut _);
+    }
+}
+
+/// 矢量绘制关闭叉号 ×
+pub fn draw_close_x(hdc: HDC, cx: i32, cy: i32, half: i32, color: u32) {
+    unsafe {
+        let pen = winapi::um::wingdi::CreatePen(winapi::um::wingdi::PS_SOLID as i32, 1, color);
+        let op = SelectObject(hdc, pen as *mut _);
+        winapi::um::wingdi::MoveToEx(hdc, cx - half, cy - half, std::ptr::null_mut());
+        winapi::um::wingdi::LineTo(hdc, cx + half + 1, cy + half + 1);
+        winapi::um::wingdi::MoveToEx(hdc, cx + half, cy - half, std::ptr::null_mut());
+        winapi::um::wingdi::LineTo(hdc, cx - half - 1, cy + half + 1);
+        SelectObject(hdc, op);
+        DeleteObject(pen as *mut _);
+    }
+}
+
+/// 矢量绘制水平细分隔线
+pub fn draw_hline(hdc: HDC, x0: i32, x1: i32, y: i32, color: u32) {
+    unsafe {
+        let pen = winapi::um::wingdi::CreatePen(winapi::um::wingdi::PS_SOLID as i32, 1, color);
+        let op = SelectObject(hdc, pen as *mut _);
+        winapi::um::wingdi::MoveToEx(hdc, x0, y, std::ptr::null_mut());
+        winapi::um::wingdi::LineTo(hdc, x1, y);
+        SelectObject(hdc, op);
+        DeleteObject(pen as *mut _);
+    }
+}
+
+/// 矢量绘制圆角复选框（绝不使用 Unicode ✓）
+pub fn draw_checkbox(hdc: HDC, box_r: &RECT, checked: bool, hovered: bool, scale: f32) {
+    let rad = px(4, scale);
+    let (fill, border) = if checked {
+        (if hovered { ACCENT_HOVER } else { ACCENT }, if hovered { ACCENT_HOVER } else { ACCENT })
+    } else {
+        (if hovered { HOVER } else { CARD }, if hovered { ACCENT } else { BTN2_BORDER })
+    };
+    round_panel(hdc, box_r, rad, fill, Some(border));
+    if checked {
+        let cx = (box_r.left + box_r.right) / 2;
+        let cy = (box_r.top + box_r.bottom) / 2;
+        let sz = px(4, scale).max(3);
+        draw_check(hdc, cx, cy, sz, ACCENT_TEXT, px(2, scale).max(2));
+    }
+}
+
+/// 矢量绘制胶囊开关（Toggle Switch）
+pub fn draw_switch(hdc: HDC, r: &RECT, on: bool, scale: f32) {
+    let h = r.bottom - r.top;
+    let fill = if on { ACCENT } else { BTN2_BORDER };
+    round_panel(hdc, r, h, fill, None);
+    let pad = px(3, scale).max(2);
+    let rad = (h / 2 - pad).max(4);
+    let cx = if on { r.right - pad - rad } else { r.left + pad + rad };
+    let cy = (r.top + r.bottom) / 2;
+    draw_dot(hdc, cx, cy, rad, CARD);
 }
 
 #[derive(Clone, Copy)]

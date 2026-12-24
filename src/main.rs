@@ -1,7 +1,7 @@
 // 右键翻译 —— 全局快捷键划词翻译 + 链接跳转 + 共享划词记忆，浅色 Fluent 原生 Win32 界面，托盘常驻。
 #![windows_subsystem = "windows"]
 
-use rr::{config, glass, hkcap, memory, prompt, snip, translate};
+use rr::{config, glass, hkcap, memory, prompt, recui, snip, translate};
 
 use config::{Config, LANGS};
 use glass::{Hit, Layout};
@@ -38,6 +38,10 @@ const HOTKEY_ID: i32 = 1;
 const DEFAULT_HOTKEY: &str = "ctrl+shift+t";
 const HOTKEY_ID_SNIP: i32 = 2;
 const DEFAULT_SNIP_HOTKEY: &str = "ctrl+shift+a";
+const HOTKEY_ID_REC: i32 = 3;
+const DEFAULT_REC_HOTKEY: &str = "ctrl+shift+r";
+const HOTKEY_ID_SHOW: i32 = 4;
+const HOTKEY_ID_SETTINGS: i32 = 5;
 const EN_CHANGE_CODE: u16 = 0x0300;
 const EM_GETSEL_MSG: UINT = 0x00B0;
 
@@ -319,7 +323,13 @@ fn paint(hdc: HDC, st: &State, l: &Layout, f: &glass::Fonts, hicon: HICON, scale
     if st.hover == Some(Hit::Close) {
         glass::round_panel(hdc, &l.close, s(8), glass::HOVER, None);
     }
-    glass::draw_text(hdc, "×", &l.close, glass::DIM, f.body, true);
+    glass::draw_close_x(
+        hdc,
+        (l.close.left + l.close.right) / 2,
+        (l.close.top + l.close.bottom) / 2,
+        s(5),
+        glass::DIM,
+    );
     if st.hover == Some(Hit::Menu) {
         glass::round_panel(hdc, &l.btn_menu, s(8), glass::HOVER, None);
     }
@@ -357,16 +367,16 @@ fn paint(hdc: HDC, st: &State, l: &Layout, f: &glass::Fonts, hicon: HICON, scale
         let hovered = st.hover == Some(Hit::RemoveMemory);
         let pressed = st.press == Some(Hit::RemoveMemory);
         let fill = if pressed {
-            glass::rgb(254, 226, 226)
+            glass::DANGER_SOFT
         } else if hovered {
             glass::HOVER
         } else {
             glass::BTN2
         };
-        let txt = if hovered || pressed { glass::rgb(185, 28, 28) } else { glass::BTN2_TEXT };
+        let txt = if hovered || pressed { glass::DANGER } else { glass::BTN2_TEXT };
         (fill, glass::BTN2_BORDER, txt)
     } else {
-        (glass::BG, glass::CARD_BORDER, glass::rgb(180, 176, 168))
+        (glass::BG, glass::CARD_BORDER, glass::rgb(180, 174, 165))
     };
     glass::round_panel(hdc, &l.btn_remove, s(8), rem_fill, Some(rem_border));
     glass::draw_text(hdc, "移出记忆", &l.btn_remove, rem_text, f.small, true);
@@ -380,7 +390,13 @@ fn paint(hdc: HDC, st: &State, l: &Layout, f: &glass::Fonts, hicon: HICON, scale
     glass::round_panel(hdc, &l.btn_translate, s(8), tr_fill, Some(glass::BTN2_BORDER));
     glass::draw_text(hdc, tr_label, &l.btn_translate, glass::BTN2_TEXT, f.bold, true);
 
-    let copy_fill = if st.press == Some(Hit::Copy) { glass::rgb(29, 78, 214) } else { glass::ACCENT };
+    let copy_fill = if st.press == Some(Hit::Copy) {
+        glass::ACCENT_HOVER
+    } else if st.hover == Some(Hit::Copy) {
+        glass::rgb(190, 92, 58)
+    } else {
+        glass::ACCENT
+    };
     glass::round_panel(hdc, &l.btn_copy, s(8), copy_fill, None);
     glass::draw_text(hdc, "复制译文", &l.btn_copy, glass::ACCENT_TEXT, f.bold, true);
 }
@@ -467,7 +483,7 @@ fn main() {
     unsafe { SetProcessDPIAware() };
     let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
     nwg::init().expect("初始化 Win32 GUI 失败");
-    let _ = nwg::Font::set_global_family("Microsoft YaHei");
+    let _ = nwg::Font::set_global_family("Microsoft YaHei UI");
 
     let cfg = config::load();
 
@@ -475,20 +491,17 @@ fn main() {
     let mut icon = nwg::Icon::default();
     let mut tray_menu = nwg::Menu::default();
     let mut mi_show = nwg::MenuItem::default();
-    let mut mi_mem_open = nwg::MenuItem::default();
-    let mut mi_mem_dir = nwg::MenuItem::default();
-    let mut mi_mem_toggle = nwg::MenuItem::default();
-    let mut mi_exit = nwg::MenuItem::default();
-    let mut mi_hk_custom = nwg::MenuItem::default();
-    let mut mi_hk_default = nwg::MenuItem::default();
     let mut mi_snip = nwg::MenuItem::default();
-    let mut mi_snip_hk = nwg::MenuItem::default();
-    let mut mi_autostart = nwg::MenuItem::default();
+    let mut mi_rec_region = nwg::MenuItem::default();
+    let mut mi_rec_full = nwg::MenuItem::default();
+    let mut mi_mem_open = nwg::MenuItem::default();
+    let mut mi_rec_dir = nwg::MenuItem::default();
+    let mut mi_settings = nwg::MenuItem::default();
+    let mut mi_exit = nwg::MenuItem::default();
     let mut sep1 = nwg::MenuSeparator::default();
     let mut sep2 = nwg::MenuSeparator::default();
     let mut sep3 = nwg::MenuSeparator::default();
     let mut sep4 = nwg::MenuSeparator::default();
-    let mut sep_mem = nwg::MenuSeparator::default();
     let mut notice = nwg::Notice::default();
     let mut txt_src = nwg::TextBox::default();
     let mut txt_out = nwg::TextBox::default();
@@ -544,32 +557,28 @@ fn main() {
         }
     }
 
-    let tray_ok = unsafe { glass::tray_recreate(hwnd, "RR · 快捷键翻译 / 截图") };
+    let tray_ok = unsafe { glass::tray_recreate(hwnd, "RR · 快捷键翻译 / 截图 / 录屏") };
     if !tray_ok {
         unsafe { SetTimer(hwnd, TIMER_TRAY_RETRY, 2000, None) };
     }
     nwg::Menu::builder().parent(&window).popup(true).build(&mut tray_menu).unwrap();
-    nwg::MenuItem::builder().parent(&tray_menu).text("显示窗口").build(&mut mi_show).unwrap();
-    nwg::MenuSeparator::builder().parent(&tray_menu).build(&mut sep_mem).unwrap();
-    nwg::MenuItem::builder().parent(&tray_menu).text("打开划词记忆库.md").build(&mut mi_mem_open).unwrap();
-    nwg::MenuItem::builder().parent(&tray_menu).text("打开记忆目录").build(&mut mi_mem_dir).unwrap();
-    nwg::MenuItem::builder().parent(&tray_menu).text("启用共享划词记忆").check(cfg.reading_memory_enabled).build(&mut mi_mem_toggle).unwrap();
+    nwg::MenuItem::builder().parent(&tray_menu).text("显示主窗口").build(&mut mi_show).unwrap();
     nwg::MenuSeparator::builder().parent(&tray_menu).build(&mut sep1).unwrap();
-    nwg::MenuItem::builder().parent(&tray_menu).text("截图").build(&mut mi_snip).unwrap();
-    nwg::MenuItem::builder().parent(&tray_menu).text("截图快捷键…").build(&mut mi_snip_hk).unwrap();
+    nwg::MenuItem::builder().parent(&tray_menu).text("截图 / OCR").build(&mut mi_snip).unwrap();
+    nwg::MenuItem::builder().parent(&tray_menu).text("区域录屏").build(&mut mi_rec_region).unwrap();
+    nwg::MenuItem::builder().parent(&tray_menu).text("全屏录屏").build(&mut mi_rec_full).unwrap();
     nwg::MenuSeparator::builder().parent(&tray_menu).build(&mut sep2).unwrap();
-    nwg::MenuItem::builder().parent(&tray_menu).text("翻译快捷键…").build(&mut mi_hk_custom).unwrap();
-    nwg::MenuItem::builder().parent(&tray_menu).text("恢复默认翻译快捷键").build(&mut mi_hk_default).unwrap();
+    nwg::MenuItem::builder().parent(&tray_menu).text("打开划词记忆库.md").build(&mut mi_mem_open).unwrap();
+    nwg::MenuItem::builder().parent(&tray_menu).text("打开录屏目录").build(&mut mi_rec_dir).unwrap();
+    nwg::MenuSeparator::builder().parent(&tray_menu).build(&mut sep3).unwrap();
+    nwg::MenuItem::builder().parent(&tray_menu).text("设置与快捷键…").build(&mut mi_settings).unwrap();
+    nwg::MenuSeparator::builder().parent(&tray_menu).build(&mut sep4).unwrap();
+    nwg::MenuItem::builder().parent(&tray_menu).text("退出").build(&mut mi_exit).unwrap();
 
     nwg::Menu::builder().parent(&window).popup(true).build(&mut lang_menu).unwrap();
     for (i, item) in lang_items.iter_mut().enumerate() {
         nwg::MenuItem::builder().parent(&lang_menu).text(LANGS[i].0).build(item).unwrap();
     }
-
-    nwg::MenuSeparator::builder().parent(&tray_menu).build(&mut sep3).unwrap();
-    nwg::MenuItem::builder().parent(&tray_menu).text("开机自启动").check(autostart_enabled()).build(&mut mi_autostart).unwrap();
-    nwg::MenuSeparator::builder().parent(&tray_menu).build(&mut sep4).unwrap();
-    nwg::MenuItem::builder().parent(&tray_menu).text("退出").build(&mut mi_exit).unwrap();
     let lang_handles: Vec<nwg::ControlHandle> = lang_items.iter().map(|m| m.handle).collect();
     let tray_menu_rc = Rc::new(RefCell::new(Some(tray_menu)));
 
@@ -579,6 +588,14 @@ fn main() {
     unsafe { RegisterHotKey(hwnd, HOTKEY_ID, mods, vk) };
     let (smods, svk) = parse_hotkey(&cfg.snip_hotkey).or_else(|| parse_hotkey(DEFAULT_SNIP_HOTKEY)).unwrap();
     unsafe { RegisterHotKey(hwnd, HOTKEY_ID_SNIP, smods, svk) };
+    let (rmods, rvk) = parse_hotkey(&cfg.rec_hotkey).or_else(|| parse_hotkey(DEFAULT_REC_HOTKEY)).unwrap();
+    unsafe { RegisterHotKey(hwnd, HOTKEY_ID_REC, rmods, rvk) };
+    if let Some((m, v)) = parse_hotkey(&cfg.show_hotkey) {
+        unsafe { RegisterHotKey(hwnd, HOTKEY_ID_SHOW, m, v) };
+    }
+    if let Some((m, v)) = parse_hotkey(&cfg.settings_hotkey) {
+        unsafe { RegisterHotKey(hwnd, HOTKEY_ID_SETTINGS, m, v) };
+    }
 
     let link_prompt = prompt::Prompt::new(scale, &icon);
     let state = Rc::new(RefCell::new(State {
@@ -602,17 +619,13 @@ fn main() {
     let h_window = window.handle;
     let h_notice = notice.handle;
     let h_show = mi_show.handle;
-    let h_mem_open = mi_mem_open.handle;
-    let h_mem_dir = mi_mem_dir.handle;
-    let mi_mem_toggle_ctl = Rc::new(mi_mem_toggle);
-    let h_mem_toggle = mi_mem_toggle_ctl.handle;
-    let h_exit = mi_exit.handle;
-    let h_hk_custom = mi_hk_custom.handle;
-    let h_hk_default = mi_hk_default.handle;
     let h_snip = mi_snip.handle;
-    let h_snip_hk = mi_snip_hk.handle;
-    let mi_autostart_ctl = Rc::new(mi_autostart);
-    let h_autostart = mi_autostart_ctl.handle;
+    let h_rec_region = mi_rec_region.handle;
+    let h_rec_full = mi_rec_full.handle;
+    let h_mem_open = mi_mem_open.handle;
+    let h_rec_dir = mi_rec_dir.handle;
+    let h_settings = mi_settings.handle;
+    let h_exit = mi_exit.handle;
 
     let mut cr: RECT = unsafe { std::mem::zeroed() };
     unsafe { GetClientRect(hwnd, &mut cr) };
@@ -775,30 +788,174 @@ fn main() {
         ca_tt(text, false, win_title);
     });
 
+    let snip = Rc::new(snip::Snip::new(scale, &icon));
+
+    // 先准备五个热键捕获窗引用槽，供统一设置页调用
+    let tr_hk_rc: Rc<RefCell<Option<Rc<hkcap::HkCap>>>> = Rc::new(RefCell::new(None));
+    let snip_hk_rc: Rc<RefCell<Option<Rc<hkcap::HkCap>>>> = Rc::new(RefCell::new(None));
+    let rec_hk_rc: Rc<RefCell<Option<Rc<hkcap::HkCap>>>> = Rc::new(RefCell::new(None));
+    let show_hk_rc: Rc<RefCell<Option<Rc<hkcap::HkCap>>>> = Rc::new(RefCell::new(None));
+    let settings_hk_rc: Rc<RefCell<Option<Rc<hkcap::HkCap>>>> = Rc::new(RefCell::new(None));
+
+    let rec_cfg_state = state.clone();
+    let rec_cfg_redraw = redraw.clone();
+    let on_rec_cfg_save: Rc<dyn Fn(Config, bool)> = Rc::new(move |new_cfg, autostart| {
+        {
+            let mut s = rec_cfg_state.borrow_mut();
+            s.cfg = new_cfg;
+            config::save(&s.cfg);
+        }
+        set_autostart(autostart);
+        rec_cfg_redraw();
+    });
+    let on_rec_hk_open: Rc<dyn Fn(recui::HotkeyTarget)> = {
+        let tr = tr_hk_rc.clone();
+        let sn = snip_hk_rc.clone();
+        let rc_h = rec_hk_rc.clone();
+        let sh_h = show_hk_rc.clone();
+        let st_h = settings_hk_rc.clone();
+        Rc::new(move |target| {
+            let slot = match target {
+                recui::HotkeyTarget::Translate => &tr,
+                recui::HotkeyTarget::Snip => &sn,
+                recui::HotkeyTarget::Record => &rc_h,
+                recui::HotkeyTarget::ShowMain => &sh_h,
+                recui::HotkeyTarget::OpenSettings => &st_h,
+            };
+            if let Some(ref hk) = *slot.borrow() {
+                hk.show();
+            }
+        })
+    };
+    let on_clear_hk: Rc<dyn Fn(recui::HotkeyTarget)> = {
+        let clr_state = state.clone();
+        Rc::new(move |target| {
+            let mut s = clr_state.borrow_mut();
+            match target {
+                recui::HotkeyTarget::ShowMain => {
+                    unsafe { UnregisterHotKey(hwnd, HOTKEY_ID_SHOW) };
+                    s.cfg.show_hotkey.clear();
+                    config::save(&s.cfg);
+                }
+                recui::HotkeyTarget::OpenSettings => {
+                    unsafe { UnregisterHotKey(hwnd, HOTKEY_ID_SETTINGS) };
+                    s.cfg.settings_hotkey.clear();
+                    config::save(&s.cfg);
+                }
+                _ => {}
+            }
+        })
+    };
+    let on_reset_tr_hk: Rc<dyn Fn() -> String> = {
+        let rst_state = state.clone();
+        Rc::new(move || {
+            unsafe { UnregisterHotKey(hwnd, HOTKEY_ID) };
+            if let Some((m, v)) = parse_hotkey(DEFAULT_HOTKEY) {
+                unsafe { RegisterHotKey(hwnd, HOTKEY_ID, m, v) };
+            }
+            let mut s = rst_state.borrow_mut();
+            s.cfg.hotkey = DEFAULT_HOTKEY.to_string();
+            config::save(&s.cfg);
+            DEFAULT_HOTKEY.to_string()
+        })
+    };
+    let rec_ui = recui::RecUi::new(
+        scale,
+        &icon,
+        recui::SettingsCallbacks {
+            on_save_cfg: on_rec_cfg_save,
+            on_edit_hotkey: on_rec_hk_open,
+            on_clear_hotkey: on_clear_hk,
+            on_reset_translate_hk: on_reset_tr_hk,
+            on_open_memory: open_memory_md.clone(),
+            get_autostart: Rc::new(autostart_enabled),
+        },
+    );
+
     let hs_state = state.clone();
+    let hs_ui = rec_ui.clone();
     let on_hk_save: Rc<dyn Fn(u32, u32)> = Rc::new(move |m, v| {
         unsafe {
             UnregisterHotKey(hwnd, HOTKEY_ID);
             RegisterHotKey(hwnd, HOTKEY_ID, m, v);
         }
-        let mut s = hs_state.borrow_mut();
-        s.cfg.hotkey = hkcap::hotkey_string(m, v);
-        config::save(&s.cfg);
+        let hk_str = hkcap::hotkey_string(m, v);
+        {
+            let mut s = hs_state.borrow_mut();
+            s.cfg.hotkey = hk_str.clone();
+            config::save(&s.cfg);
+        }
+        hs_ui.sync_hotkey(recui::HotkeyTarget::Translate, &hk_str);
     });
-    let hk_capture = hkcap::HkCap::new(scale, &icon, on_hk_save);
+    *tr_hk_rc.borrow_mut() = Some(Rc::new(hkcap::HkCap::new(scale, &icon, on_hk_save)));
 
-    let snip = Rc::new(snip::Snip::new(scale, &icon));
     let snip_state = state.clone();
+    let snip_ui = rec_ui.clone();
     let on_snip_hk_save: Rc<dyn Fn(u32, u32)> = Rc::new(move |m, v| {
         unsafe {
             UnregisterHotKey(hwnd, HOTKEY_ID_SNIP);
             RegisterHotKey(hwnd, HOTKEY_ID_SNIP, m, v);
         }
-        let mut s = snip_state.borrow_mut();
-        s.cfg.snip_hotkey = hkcap::hotkey_string(m, v);
-        config::save(&s.cfg);
+        let hk_str = hkcap::hotkey_string(m, v);
+        {
+            let mut s = snip_state.borrow_mut();
+            s.cfg.snip_hotkey = hk_str.clone();
+            config::save(&s.cfg);
+        }
+        snip_ui.sync_hotkey(recui::HotkeyTarget::Snip, &hk_str);
     });
-    let snip_hk_capture = hkcap::HkCap::new(scale, &icon, on_snip_hk_save);
+    *snip_hk_rc.borrow_mut() = Some(Rc::new(hkcap::HkCap::new(scale, &icon, on_snip_hk_save)));
+
+    let rec_hk_state = state.clone();
+    let rec_hk_ui = rec_ui.clone();
+    let on_rec_hk_save: Rc<dyn Fn(u32, u32)> = Rc::new(move |m, v| {
+        unsafe {
+            UnregisterHotKey(hwnd, HOTKEY_ID_REC);
+            RegisterHotKey(hwnd, HOTKEY_ID_REC, m, v);
+        }
+        let hk_str = hkcap::hotkey_string(m, v);
+        {
+            let mut s = rec_hk_state.borrow_mut();
+            s.cfg.rec_hotkey = hk_str.clone();
+            config::save(&s.cfg);
+        }
+        rec_hk_ui.sync_hotkey(recui::HotkeyTarget::Record, &hk_str);
+    });
+    *rec_hk_rc.borrow_mut() = Some(Rc::new(hkcap::HkCap::new(scale, &icon, on_rec_hk_save)));
+
+    let show_hk_state = state.clone();
+    let show_hk_ui = rec_ui.clone();
+    let on_show_hk_save: Rc<dyn Fn(u32, u32)> = Rc::new(move |m, v| {
+        unsafe {
+            UnregisterHotKey(hwnd, HOTKEY_ID_SHOW);
+            RegisterHotKey(hwnd, HOTKEY_ID_SHOW, m, v);
+        }
+        let hk_str = hkcap::hotkey_string(m, v);
+        {
+            let mut s = show_hk_state.borrow_mut();
+            s.cfg.show_hotkey = hk_str.clone();
+            config::save(&s.cfg);
+        }
+        show_hk_ui.sync_hotkey(recui::HotkeyTarget::ShowMain, &hk_str);
+    });
+    *show_hk_rc.borrow_mut() = Some(Rc::new(hkcap::HkCap::new(scale, &icon, on_show_hk_save)));
+
+    let settings_hk_state = state.clone();
+    let settings_hk_ui = rec_ui.clone();
+    let on_settings_hk_save: Rc<dyn Fn(u32, u32)> = Rc::new(move |m, v| {
+        unsafe {
+            UnregisterHotKey(hwnd, HOTKEY_ID_SETTINGS);
+            RegisterHotKey(hwnd, HOTKEY_ID_SETTINGS, m, v);
+        }
+        let hk_str = hkcap::hotkey_string(m, v);
+        {
+            let mut s = settings_hk_state.borrow_mut();
+            s.cfg.settings_hotkey = hk_str.clone();
+            config::save(&s.cfg);
+        }
+        settings_hk_ui.sync_hotkey(recui::HotkeyTarget::OpenSettings, &hk_str);
+    });
+    *settings_hk_rc.borrow_mut() = Some(Rc::new(hkcap::HkCap::new(scale, &icon, on_settings_hk_save)));
 
     let handler_menu = tray_menu_rc.clone();
     let handler_state = state.clone();
@@ -806,6 +963,7 @@ fn main() {
     let handler_redraw = redraw.clone();
     let handler_tt = translate_text.clone();
     let handler_snip = snip.clone();
+    let handler_rec = rec_ui.clone();
     let handler_open_mem = open_memory_md.clone();
     let handler = nwg::full_bind_event_handler(&h_window, move |evt, _data, handle| {
         let st = &handler_state;
@@ -925,40 +1083,27 @@ fn main() {
                         ShowWindow(hwnd, SW_RESTORE);
                         SetForegroundWindow(hwnd);
                     }
-                } else if handle == h_mem_open {
-                    handler_open_mem(false);
-                } else if handle == h_mem_dir {
-                    handler_open_mem(true);
-                } else if handle == h_mem_toggle {
-                    let on = !mi_mem_toggle_ctl.checked();
-                    mi_mem_toggle_ctl.set_checked(on);
-                    {
-                        let mut s = st.borrow_mut();
-                        s.cfg.reading_memory_enabled = on;
-                        config::save(&s.cfg);
-                    }
-                    handler_redraw();
-                } else if handle == h_exit {
-                    unsafe { glass::tray_remove(hwnd) };
-                    nwg::stop_thread_dispatch();
-                } else if handle == h_hk_custom {
-                    hk_capture.show();
                 } else if handle == h_snip {
                     handler_snip.start();
-                } else if handle == h_snip_hk {
-                    snip_hk_capture.show();
-                } else if handle == h_hk_default {
-                    unsafe { UnregisterHotKey(hwnd, HOTKEY_ID) };
-                    if let Some((m, v)) = parse_hotkey(DEFAULT_HOTKEY) {
-                        unsafe { RegisterHotKey(hwnd, HOTKEY_ID, m, v) };
-                    }
-                    let mut s = st.borrow_mut();
-                    s.cfg.hotkey = DEFAULT_HOTKEY.to_string();
-                    config::save(&s.cfg);
-                } else if handle == h_autostart {
-                    let on = !mi_autostart_ctl.checked();
-                    set_autostart(on);
-                    mi_autostart_ctl.set_checked(on);
+                } else if handle == h_rec_region {
+                    let c = st.borrow().cfg.clone();
+                    handler_rec.toggle_select_or_stop(c);
+                } else if handle == h_rec_full {
+                    let c = st.borrow().cfg.clone();
+                    handler_rec.start_fullscreen(c);
+                } else if handle == h_mem_open {
+                    handler_open_mem(false);
+                } else if handle == h_rec_dir {
+                    let dir = st.borrow().cfg.effective_rec_dir();
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = open::that(&dir);
+                } else if handle == h_settings {
+                    let c = st.borrow().cfg.clone();
+                    handler_rec.open_settings(c);
+                } else if handle == h_exit {
+                    handler_rec.stop_if_recording();
+                    unsafe { glass::tray_remove(hwnd) };
+                    nwg::stop_thread_dispatch();
                 } else if let Some(idx) = lang_handles.iter().position(|h| *h == handle) {
                     let code = LANGS[idx].1.to_string();
                     let prev_title = {
@@ -987,6 +1132,7 @@ fn main() {
     let hook_tt = translate_text.clone();
     let hook_ca = clipboard_action.clone();
     let hook_snip = snip.clone();
+    let hook_rec = rec_ui.clone();
     let hook_open_mem = open_memory_md.clone();
     let orig = Rc::new(Cell::new(0isize));
     let hook_orig = orig.clone();
@@ -1016,6 +1162,18 @@ fn main() {
                     hook_ca();
                 } else if w as i32 == HOTKEY_ID_SNIP {
                     hook_snip.start();
+                } else if w as i32 == HOTKEY_ID_REC {
+                    let c = st.borrow().cfg.clone();
+                    hook_rec.toggle_select_or_stop(c);
+                } else if w as i32 == HOTKEY_ID_SHOW {
+                    unsafe {
+                        ShowWindow(hwnd, SW_RESTORE);
+                        SetForegroundWindow(hwnd);
+                        InvalidateRect(hwnd, std::ptr::null(), FALSE);
+                    }
+                } else if w as i32 == HOTKEY_ID_SETTINGS {
+                    let c = st.borrow().cfg.clone();
+                    hook_rec.open_settings(c);
                 }
                 0
             }
@@ -1197,13 +1355,13 @@ fn main() {
                 if msg == WM_TIMER && w == TIMER_TRAY_RETRY {
                     let n = tray_retries.get().saturating_add(1);
                     tray_retries.set(n);
-                    if unsafe { glass::tray_recreate(hwnd_tray, "RR · 快捷键翻译 / 截图") } || n >= 15 {
+                    if unsafe { glass::tray_recreate(hwnd_tray, "RR · 快捷键翻译 / 截图 / 录屏") } || n >= 15 {
                         unsafe { KillTimer(hwnd_tray, TIMER_TRAY_RETRY) };
                     }
                     return 0;
                 }
                 if msg == taskbar_created {
-                    unsafe { glass::tray_recreate(hwnd_tray, "RR · 快捷键翻译 / 截图") };
+                    unsafe { glass::tray_recreate(hwnd_tray, "RR · 快捷键翻译 / 截图 / 录屏") };
                     return 0;
                 }
                 if msg == WM_APP_SHOW {

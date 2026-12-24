@@ -8,3 +8,5 @@ pub mod capture;
 pub mod ocr;
 pub mod ocrwin;
 pub mod snip;
+pub mod recorder;
+pub mod recui;

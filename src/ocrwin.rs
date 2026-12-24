@@ -113,7 +113,7 @@ impl OcrWin {
             .build(&mut edit)
             .unwrap();
         let h_edit = edit.handle.hwnd().unwrap();
-        let fonts = glass::Fonts::new(scale);
+        let fonts = Rc::new(glass::Fonts::new(scale));
         let edit_font = unsafe { glass::font_face("Microsoft YaHei UI", 17, scale, 400) };
         unsafe {
             let st = winapi::um::winuser::GetWindowLongW(h_edit, winapi::um::winuser::GWL_STYLE);
@@ -136,7 +136,9 @@ impl OcrWin {
         let hs = state.clone();
         let h_window = window.handle;
 
+        let hook_fonts = fonts.clone();
         let hook = Box::new(move |h: HWND, msg: UINT, w: WPARAM, l: LPARAM| -> LRESULT {
+            let fonts = &hook_fonts;
             let st = &hs;
             let mut cr: RECT = unsafe { std::mem::zeroed() };
             unsafe { GetClientRect(h, &mut cr) };
@@ -237,7 +239,7 @@ impl OcrWin {
                             glass::round_panel(mdc, &card, s(10), glass::CARD, Some(glass::CARD_BORDER));
                             // 主操作：复制（实心蓝，按下加深）
                             let cfill = if st.borrow().press == Some(OHit::Copy) {
-                                glass::rgb(29, 78, 214)
+                                glass::ACCENT_HOVER
                             } else {
                                 glass::ACCENT
                             };

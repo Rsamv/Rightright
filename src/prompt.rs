@@ -83,13 +83,15 @@ impl Prompt {
         unsafe { glass::force_window_icons(hwnd) };
 
         let state = Rc::new(RefCell::new(PState { url: String::new(), hover: None, press: None }));
-        let fonts = glass::Fonts::new(scale);
+        let fonts = Rc::new(glass::Fonts::new(scale));
         let bg = glass::bg_brush();
         let orig = Rc::new(Cell::new(0isize));
         let hook_orig = orig.clone();
         let hs = state.clone();
 
+        let hook_fonts = fonts.clone();
         let hook = Box::new(move |h: HWND, msg: UINT, w: WPARAM, l: LPARAM| -> LRESULT {
+            let fonts = &hook_fonts;
             let st = &hs;
             let mut cr: RECT = unsafe { std::mem::zeroed() };
             unsafe { GetClientRect(h, &mut cr) };
@@ -181,7 +183,7 @@ impl Prompt {
                             let cfill = if st.borrow().hover == Some(PHit::Cancel) { glass::HOVER } else { glass::BTN2 };
                             glass::round_panel(mdc, &cancel, s(8), cfill, Some(glass::BTN2_BORDER));
                             glass::draw_text(mdc, "取消", &cancel, glass::BTN2_TEXT, fonts.body, true);
-                            let ofill = if st.borrow().press == Some(PHit::Open) { glass::rgb(29, 78, 214) } else { glass::ACCENT };
+                            let ofill = if st.borrow().press == Some(PHit::Open) { glass::ACCENT_HOVER } else { glass::ACCENT };
                             glass::round_panel(mdc, &open, s(8), ofill, None);
                             glass::draw_text(mdc, "打开", &open, glass::ACCENT_TEXT, fonts.bold, true);
                         });

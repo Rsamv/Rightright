@@ -20,7 +20,31 @@ open = "5"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 pure-onnx-ocr-sync = "0.2.0"
 winapi = { version = "0.3", features = ["winuser", "wingdi", "dwmapi", "libloaderapi", "windef", "minwindef", "basetsd", "uxtheme", "shellapi", "winbase", "commdlg", "winnt", "shellscalingapi", "winreg", "objbase", "synchapi", "errhandlingapi"] }
-windows = { version = "0.61", features = ["Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Globalization", "Foundation", "Foundation_Collections", "Win32_System_WinRT", "Win32_System_Com", "Win32_Foundation"] }
+windows = { version = "0.61", features = [
+    "Media_Ocr",
+    "Graphics_Imaging",
+    "Storage_Streams",
+    "Globalization",
+    "Foundation",
+    "Foundation_Collections",
+    "Win32_System_WinRT",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_System_Threading",
+    "Win32_Security",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_MediaFoundation",
+    "Win32_Media_Audio",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+] }
 
 [profile.release]
 opt-level = "z"
